@@ -1,0 +1,330 @@
+import { create } from 'zustand';
+import type { LyricsResult, StreamResolution, Track } from '../types/music';
+import { fetchNextTracks, fetchTrackLyrics } from '../services/innertube/api';
+import { audioEngine } from '../services/playback/audioEngine';
+import {
+  BackendResolverProvider,
+  DirectSourceProvider,
+  selectProviderForTrack,
+} from '../services/playback/provider';
+import { useLibraryStore } from './libraryStore';
+import { useQueueStore } from './queueStore';
+import { useSettingsStore } from './settingsStore';
+import { useUIStore } from './uiStore';
+
+const directProvider = new DirectSourceProvider();
+const backendProvider = new BackendResolverProvider();
+
+const POSITION_KEY = 'sonora-playback-position-v1';
+
+function savePosition(trackId: string, seconds: number) {
+  try {
+    localStorage.setItem(POSITION_KEY, JSON.stringify({ trackId, seconds }));
+  } catch {
+    // ignore
+  }
+}
+
+function loadPosition(trackId: string): number {
+  try {
+    const raw = localStorage.getItem(POSITION_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { trackId?: string; seconds?: number };
+    return parsed.trackId === trackId && typeof parsed.seconds === 'number' ? parsed.seconds : 0;
+  } catch {
+    return 0;
+  }
+}
+
+interface PlayerState {
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  isLoading: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  buffered: number;
+  graphConnected: boolean;
+  graphReason: string;
+  playbackError: string | null;
+  playbackResolution: StreamResolution | null;
+  lyrics: LyricsResult | null;
+  lyricsLoading: boolean;
+  activeProvider: string;
+
+  initEngine: () => () => void;
+  playTrack: (track: Track, newQueue?: Track[], startIndex?: number) => Promise<void>;
+  togglePlayPause: () => Promise<void>;
+  playNext: (manual?: boolean) => Promise<void>;
+  playPrev: () => Promise<void>;
+  seek: (seconds: number) => void;
+  loadLocalFiles: (files: FileList | File[]) => Promise<void>;
+  loadDirectUrlTrack: (opts: { title: string; artist: string; url: string; album?: string; customLyrics?: string }) => Promise<void>;
+  attachCustomLyrics: (lrcText: string) => void;
+  retryCurrentTrack: () => Promise<void>;
+  dismissError: () => void;
+}
+
+let sessionStartTrackedFor: string | null = null;
+let lastRecordedSeconds = 0;
+
+export const usePlayerStore = create<PlayerState>((set, get) => ({
+  currentTrack: null,
+  isPlaying: false,
+  isLoading: false,
+  isBuffering: false,
+  currentTime: 0,
+  duration: 0,
+  buffered: 0,
+  graphConnected: false,
+  graphReason: 'No audio stream loaded.',
+  playbackError: null,
+  playbackResolution: null,
+  lyrics: null,
+  lyricsLoading: false,
+  activeProvider: 'none',
+
+  initEngine: () => {
+    const unsubSnap = audioEngine.subscribe((snap) => {
+      const current = get().currentTrack;
+      set({
+        currentTime: snap.currentTime,
+        duration: snap.duration || current?.durationSeconds || 0,
+        buffered: snap.buffered,
+        isPlaying: snap.isPlaying,
+        isBuffering: snap.isBuffering,
+        graphConnected: snap.graphConnected,
+        graphReason: snap.graphReason,
+      });
+      if (current && snap.currentTime > 1) {
+        lastRecordedSeconds = snap.currentTime;
+        if (useSettingsStore.getState().rememberPosition) {
+          savePosition(current.id, snap.currentTime);
+        }
+      }
+    });
+
+    const unsubEnd = audioEngine.onEnded(() => {
+      const current = get().currentTrack;
+      if (current) {
+        useLibraryStore.getState().recordHistory(current, get().duration || lastRecordedSeconds, true);
+      }
+      void get().playNext(false);
+    });
+
+    const unsubErr = audioEngine.onError((message) => {
+      set({ playbackError: message, isLoading: false, isPlaying: false });
+    });
+
+    audioEngine.bindMediaSession({
+      onPlay: () => void get().togglePlayPause(),
+      onPause: () => audioEngine.pause(),
+      onNext: () => void get().playNext(true),
+      onPrev: () => void get().playPrev(),
+      onSeek: (t) => get().seek(t),
+    });
+
+    return () => {
+      unsubSnap();
+      unsubEnd();
+      unsubErr();
+    };
+  },
+
+  playTrack: async (track, newQueue, startIndex) => {
+    const prev = get().currentTrack;
+    if (prev && sessionStartTrackedFor === prev.id && lastRecordedSeconds >= 5) {
+      void useLibraryStore.getState().recordHistory(prev, lastRecordedSeconds, false);
+    }
+
+    if (newQueue && newQueue.length > 0) {
+      const idx = typeof startIndex === 'number' ? startIndex : Math.max(0, newQueue.findIndex((t) => t.id === track.id));
+      useQueueStore.getState().setQueue(newQueue, idx);
+    } else {
+      const q = useQueueStore.getState();
+      const existingIdx = q.items.findIndex((t) => t.id === track.id);
+      if (existingIdx >= 0) {
+        q.setCurrentIndex(existingIdx);
+      } else {
+        q.setQueue([track], 0);
+      }
+    }
+
+    set({
+      currentTrack: track,
+      isLoading: true,
+      playbackError: null,
+      playbackResolution: null,
+      lyrics: null,
+      lyricsLoading: true,
+      currentTime: 0,
+      duration: track.durationSeconds || 0,
+    });
+    sessionStartTrackedFor = track.id;
+    lastRecordedSeconds = 0;
+    audioEngine.updateMediaMetadata(track);
+
+    // Fetch real lyrics in parallel
+    void fetchTrackLyrics(track).then((lyrics) => {
+      if (get().currentTrack?.id === track.id) {
+        set({ lyrics, lyricsLoading: false });
+      }
+    });
+
+    // If autoplay and single track queue, fetch real up-next tracks from InnerTube
+    if (!track.isLocalFile && !track.localSourceUrl && useSettingsStore.getState().autoplay) {
+      const q = useQueueStore.getState();
+      if (q.items.length <= 1) {
+        void fetchNextTracks(track.id).then((related) => {
+          const filtered = related.filter((r) => r.id !== track.id);
+          if (filtered.length > 0 && useQueueStore.getState().items.length <= 1) {
+            useQueueStore.getState().setQueue([track, ...filtered], 0);
+          }
+        });
+      }
+    }
+
+    const settings = useSettingsStore.getState();
+    const provider = selectProviderForTrack(track, directProvider, backendProvider);
+    const resolution = await provider.getStream(track, settings.audioQuality);
+
+    if (get().currentTrack?.id !== track.id) return;
+
+    set({ playbackResolution: resolution, activeProvider: provider.name });
+
+    if (!resolution.available || !resolution.streamUrl) {
+      audioEngine.stop();
+      set({
+        isLoading: false,
+        isPlaying: false,
+        playbackError: resolution.message || 'Audio stream is unavailable for this track.',
+      });
+      return;
+    }
+
+    try {
+      const resumeAt = settings.rememberPosition ? loadPosition(track.id) : 0;
+      await audioEngine.loadAndPlay(resolution.streamUrl, {
+        corsEnabled: Boolean(resolution.corsEnabled),
+        startAt: resumeAt > 3 && resumeAt < (track.durationSeconds || 9999) - 5 ? resumeAt : 0,
+        volume: settings.muted ? 0 : settings.volume,
+        speed: settings.playbackSpeed,
+      });
+      set({ isLoading: false, playbackError: null });
+      void useLibraryStore.getState().recordHistory(track, 0, false);
+    } catch (err) {
+      set({
+        isLoading: false,
+        isPlaying: false,
+        playbackError: err instanceof Error ? err.message : 'Unable to start audio playback.',
+      });
+    }
+  },
+
+  togglePlayPause: async () => {
+    const { currentTrack, isPlaying, playbackResolution } = get();
+    if (!currentTrack) return;
+    if (isPlaying) {
+      audioEngine.pause();
+      return;
+    }
+    if (playbackResolution?.available && playbackResolution.streamUrl) {
+      try {
+        await audioEngine.play();
+        set({ playbackError: null });
+        return;
+      } catch {
+        // Fall through to retry resolving
+      }
+    }
+    await get().retryCurrentTrack();
+  },
+
+  playNext: async (manual = true) => {
+    const q = useQueueStore.getState();
+    const nextIdx = q.getNextIndex(manual);
+    if (nextIdx < 0 || !q.items[nextIdx]) return;
+    q.setCurrentIndex(nextIdx);
+    await get().playTrack(q.items[nextIdx]);
+  },
+
+  playPrev: async () => {
+    if (get().currentTime > 4) {
+      get().seek(0);
+      return;
+    }
+    const q = useQueueStore.getState();
+    const prevIdx = q.getPrevIndex();
+    if (prevIdx < 0 || !q.items[prevIdx]) return;
+    q.setCurrentIndex(prevIdx);
+    await get().playTrack(q.items[prevIdx]);
+  },
+
+  seek: (seconds) => {
+    audioEngine.seek(seconds);
+  },
+
+  loadLocalFiles: async (files) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith('audio/') || /\.(mp3|wav|flac|ogg|m4a|aac|opus)$/i.test(f.name));
+    if (list.length === 0) {
+      useUIStore.getState().toast('Please choose valid audio files (MP3, WAV, FLAC, M4A, OGG).', 'warning');
+      return;
+    }
+    const created: Track[] = list.map((file, idx) => {
+      const cleanName = file.name.replace(/\.[^/.]+$/, '');
+      const parts = cleanName.split(' - ');
+      const artistName = parts.length >= 2 ? parts[0].trim() : 'Local Audio';
+      const title = parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
+      return {
+        id: `local-${Date.now()}-${idx}`,
+        title,
+        artists: [{ name: artistName }],
+        album: { name: 'Local Files' },
+        thumbnail: '/src/assets/images/sonora_vinyl_abstract_1797905027611.jpg',
+        type: 'local',
+        isLocalFile: true,
+        localSourceUrl: URL.createObjectURL(file),
+        addedAt: Date.now(),
+      };
+    });
+
+    const q = useQueueStore.getState();
+    const merged = [...q.items, ...created];
+    const startIdx = q.items.length;
+    await get().playTrack(created[0], merged, startIdx);
+    useUIStore.getState().toast(`Loaded ${created.length} local audio track${created.length > 1 ? 's' : ''}.`, 'success');
+  },
+
+  loadDirectUrlTrack: async ({ title, artist, url, album, customLyrics }) => {
+    const track: Track = {
+      id: `direct-${Date.now()}`,
+      title: title.trim() || 'Direct Stream',
+      artists: [{ name: artist.trim() || 'Custom Source' }],
+      album: album?.trim() ? { name: album.trim() } : { name: 'Direct Stream' },
+      thumbnail: '/src/assets/images/sonora_acoustic_waves_1797905026171.jpg',
+      type: 'local',
+      localSourceUrl: url.trim(),
+      customLyrics: customLyrics?.trim() || undefined,
+      addedAt: Date.now(),
+    };
+    const q = useQueueStore.getState();
+    await get().playTrack(track, [...q.items, track], q.items.length);
+  },
+
+  attachCustomLyrics: (lrcText) => {
+    const track = get().currentTrack;
+    if (!track) return;
+    const updated = { ...track, customLyrics: lrcText };
+    set({ currentTrack: updated });
+    void fetchTrackLyrics(updated).then((lyrics) => set({ lyrics }));
+    useUIStore.getState().toast('Custom lyrics applied.', 'success');
+  },
+
+  retryCurrentTrack: async () => {
+    const track = get().currentTrack;
+    if (!track) return;
+    await get().playTrack(track);
+  },
+
+  dismissError: () => set({ playbackError: null }),
+}));

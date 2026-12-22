@@ -1,0 +1,6 @@
+{
+  "name": "SONORA PRO",
+  "description": "High-fidelity music streaming platform powered by YouTube Music InnerTube discovery, Web Audio equalization, real-time visualization, synchronized lyrics, and local library management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
