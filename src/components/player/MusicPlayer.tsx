@@ -24,6 +24,7 @@ import { usePlayerStore } from '../../store/playerStore';
 import { useQueueStore } from '../../store/queueStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useUIStore } from '../../store/uiStore';
+import { formatAudioMetaSummary } from '../../services/playback/audioMetadata';
 import { formatArtists, formatDuration } from '../../utils/format';
 import { ArtworkImage } from '../ui/ArtworkImage';
 
@@ -36,6 +37,7 @@ export function MusicPlayer() {
   const duration = usePlayerStore((s) => s.duration);
   const buffered = usePlayerStore((s) => s.buffered);
   const playbackError = usePlayerStore((s) => s.playbackError);
+  const playbackResolution = usePlayerStore((s) => s.playbackResolution);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
   const playNext = usePlayerStore((s) => s.playNext);
   const playPrev = usePlayerStore((s) => s.playPrev);
@@ -65,20 +67,25 @@ export function MusicPlayer() {
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
 
+  const isProviderMissing = playbackResolution?.reason === 'resolver_not_configured';
+  const audioMetaSummary = formatAudioMetaSummary(currentTrack?.audioMeta);
+
   return (
     <div className="fixed bottom-[var(--mobile-nav-height)] lg:bottom-0 left-0 right-0 z-40">
-      {/* Honest playback error banner */}
+      {/* Friendly notice when catalog streaming source isn't connected, or error strip for real playback failures */}
       {playbackError && (
         <div
-          role="alert"
-          className="mx-3 mb-2 lg:mx-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-[var(--bg-surface-elevated)] text-xs text-[var(--text-main)] shadow-lg"
+          role={isProviderMissing ? 'status' : 'alert'}
+          className={`mx-3 mb-2 lg:mx-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border bg-[var(--bg-surface-elevated)] text-xs text-[var(--text-main)] shadow-lg ${
+            isProviderMissing ? 'border-[var(--border-strong)]' : 'border-amber-500/30'
+          }`}
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+            {!isProviderMissing && <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />}
             <span className="truncate sm:whitespace-normal">{playbackError}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {currentTrack && (
+            {currentTrack && !isProviderMissing && (
               <button
                 type="button"
                 onClick={() => void retryCurrentTrack()}
@@ -95,7 +102,7 @@ export function MusicPlayer() {
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--accent-primary)] text-[var(--accent-contrast)] font-medium hover:opacity-90 whitespace-nowrap"
             >
               <Upload className="w-3 h-3" />
-              Load audio source
+              {isProviderMissing ? 'Putar file lokal' : 'Load audio source'}
             </button>
             <button
               type="button"
@@ -142,7 +149,11 @@ export function MusicPlayer() {
                   >
                     {currentTrack.title}
                   </button>
-                  <p className="text-xs text-[var(--text-secondary)] truncate">{formatArtists(currentTrack.artists)}</p>
+                  <p className="text-xs text-[var(--text-secondary)] truncate">
+                    {formatArtists(currentTrack.artists)}
+                    {audioMetaSummary ? ` · ${audioMetaSummary}` : ''}
+                    {currentTrack.audioMeta?.isHiRes ? ' · Hi-Res' : ''}
+                  </p>
                 </>
               ) : (
                 <>

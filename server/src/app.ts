@@ -50,6 +50,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       providerName: env.playbackProvider,
       baseUrl: env.playbackProviderUrl,
       apiKey: env.playbackProviderApiKey,
+      allowedAudioHosts: env.allowedAudioHosts,
       timeoutMs: env.providerTimeoutMs,
     });
 

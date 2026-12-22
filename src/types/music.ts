@@ -10,6 +10,18 @@ export interface AlbumRef {
   id?: string;
 }
 
+export interface AudioFileMetadata {
+  codec?: string;
+  sampleRate?: number;
+  bitDepth?: number;
+  channels?: number;
+  bitrateKbps?: number;
+  durationSeconds?: number;
+  qualityLabel?: string;
+  isHiRes: boolean;
+  verified: boolean;
+}
+
 export interface Track {
   id: string;
   title: string;
@@ -27,6 +39,8 @@ export interface Track {
   localSourceUrl?: string;
   /** Set when track was loaded from an uploaded audio file */
   isLocalFile?: boolean;
+  /** Verified codec, sample rate, bit depth, and bitrate extracted from actual file headers */
+  audioMeta?: AudioFileMetadata;
   /** Optional user-provided LRC lyrics text */
   customLyrics?: string;
   addedAt?: number;

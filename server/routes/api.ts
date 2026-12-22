@@ -26,6 +26,7 @@ const statusPlaybackProvider = new AuthorizedPlaybackProvider({
   providerName: environment.playbackProvider,
   baseUrl: environment.playbackProviderUrl,
   apiKey: environment.playbackProviderApiKey,
+  allowedAudioHosts: environment.allowedAudioHosts,
   timeoutMs: environment.providerTimeoutMs,
 });
 

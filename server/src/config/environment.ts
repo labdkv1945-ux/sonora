@@ -17,21 +17,25 @@ function normalizeLanguage(raw?: string): string {
   return 'id';
 }
 
+function normalizeProviderName(raw?: string): string {
+  const clean = (raw ?? '').trim();
+  if (/^[a-zA-Z0-9_-]{1,32}$/.test(clean)) return clean;
+  return 'authorized';
+}
+
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).catch(3001),
   NODE_ENV: z.enum(['development', 'production', 'test']).catch('development'),
   FRONTEND_URL: z.string().catch('http://localhost:5173'),
   INNERTUBE_REGION: z.string().optional().default('ID').transform(normalizeRegion),
   INNERTUBE_LANGUAGE: z.string().optional().default('id').transform(normalizeLanguage),
-  PLAYBACK_PROVIDER: z
-    .string()
-    .trim()
-    .transform((v) => v || 'authorized')
-    .catch('authorized'),
+  PLAYBACK_PROVIDER: z.string().optional().default('authorized').transform(normalizeProviderName),
   PLAYBACK_PROVIDER_URL: z.string().trim().optional().default(''),
   PLAYBACK_PROVIDER_API_KEY: z.string().trim().optional().default(''),
   PLAYBACK_RESOLVER_URL: z.string().trim().optional().default(''),
   PLAYBACK_RESOLVER_TOKEN: z.string().trim().optional().default(''),
+  ALLOWED_AUDIO_HOSTS: z.string().trim().optional().default(''),
+  LYRICS_API_URL: z.string().trim().optional().default('https://lrclib.net'),
   PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).catch(8000),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600000).catch(60000),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10000).catch(120),
@@ -47,6 +51,8 @@ export interface ServerEnvironment {
   playbackProvider: string;
   playbackProviderUrl: string;
   playbackProviderApiKey: string;
+  allowedAudioHosts: string[];
+  lyricsApiUrl: string;
   providerTimeoutMs: number;
   rateLimitWindowMs: number;
   rateLimitMax: number;
@@ -67,6 +73,10 @@ export function loadEnvironment(source: NodeJS.ProcessEnv = process.env): Server
   // Support legacy PLAYBACK_RESOLVER_URL / PLAYBACK_RESOLVER_TOKEN names cleanly
   const playbackProviderUrl = parsed.PLAYBACK_PROVIDER_URL || parsed.PLAYBACK_RESOLVER_URL || '';
   const playbackProviderApiKey = parsed.PLAYBACK_PROVIDER_API_KEY || parsed.PLAYBACK_RESOLVER_TOKEN || '';
+  const allowedAudioHosts = parsed.ALLOWED_AUDIO_HOSTS.split(',')
+    .map((h) => h.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+    .filter(Boolean);
+  const lyricsApiUrl = (parsed.LYRICS_API_URL || 'https://lrclib.net').replace(/\/+$/, '');
 
   return {
     port: parsed.PORT,
@@ -77,6 +87,8 @@ export function loadEnvironment(source: NodeJS.ProcessEnv = process.env): Server
     playbackProvider: parsed.PLAYBACK_PROVIDER,
     playbackProviderUrl,
     playbackProviderApiKey,
+    allowedAudioHosts,
+    lyricsApiUrl,
     providerTimeoutMs: parsed.PROVIDER_TIMEOUT_MS,
     rateLimitWindowMs: parsed.RATE_LIMIT_WINDOW_MS,
     rateLimitMax: parsed.RATE_LIMIT_MAX,

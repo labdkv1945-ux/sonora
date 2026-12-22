@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Server, Trash2, Upload } from 'lucide-react';
 import type { ApiStatusResponse, AudioQuality, PlayerLayout, ThemeMode, VisualizerMode } from '../types/music';
-import { clearClientApiCache, fetchApiStatus } from '../services/innertube/api';
+import { clearClientApiCache, fetchApiStatus, getInnerTubeApiUrl } from '../services/innertube/api';
+import { detectBrowserAudioCapabilities } from '../services/playback/audioMetadata';
 import { getProviderStatus, type PlaybackProviderStatus } from '../services/playback/playbackApi';
+import { getDefaultProviderSummary } from '../services/playback/providerRegistry';
+import { getTidalIntegrationStatus } from '../services/tidal';
 import { useLibraryStore } from '../store/libraryStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { useUIStore } from '../store/uiStore';
@@ -349,54 +352,73 @@ export function SettingsPage() {
         </div>
 
         {statusError ? (
-          <p className="text-xs text-amber-500">Could not read backend configuration status from /api/status.</p>
+          <p className="text-xs text-[var(--text-secondary)]">Status server lokal tidak terbaca; pencarian InnerTube dan pemutaran file lokal tetap berjalan.</p>
         ) : !status ? (
           <p className="text-xs text-[var(--text-muted)]">Checking server configuration...</p>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)] text-xs">
-            <div className="flex justify-between py-2.5">
+            <div className="flex justify-between gap-4 py-2.5">
               <span className="text-[var(--text-secondary)]">InnerTube discovery</span>
-              <span className="text-[var(--text-main)] font-medium">
-                Active ({status.innertubeRegion} · {status.innertubeLanguage})
+              <span className="text-[var(--text-main)] font-medium text-right truncate">
+                {getInnerTubeApiUrl() || `Local (${status.innertubeRegion} · ${status.innertubeLanguage})`}
               </span>
             </div>
-            <div className="flex justify-between py-2.5">
-              <span className="text-[var(--text-secondary)]">Playback resolver</span>
+            <div className="flex justify-between gap-4 py-2.5">
+              <span className="text-[var(--text-secondary)]">Generic playback provider</span>
               <span
                 className={
                   (providerStatus?.configured ?? status.playbackResolverConfigured)
                     ? 'text-emerald-400 font-medium'
-                    : 'text-amber-400 font-medium'
+                    : 'text-[var(--text-secondary)] font-medium'
                 }
               >
                 {providerStatus
-                  ? `${providerStatus.name} · ${providerStatus.configured ? 'Configured' : 'Not configured'}`
+                  ? `${providerStatus.name} · ${providerStatus.configured ? 'Aktif' : 'Opsional (belum dikonfigurasi)'}`
                   : status.playbackResolverConfigured
-                    ? 'Configured'
-                    : 'Not configured'}
+                    ? 'Aktif'
+                    : 'Opsional (belum dikonfigurasi)'}
               </span>
             </div>
-            {providerStatus && (
-              <div className="flex justify-between py-2.5">
-                <span className="text-[var(--text-secondary)]">Stream refresh</span>
-                <span className="text-[var(--text-main)] font-medium">
-                  {providerStatus.supportsRefresh ? 'Supported' : 'Unavailable'}
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between py-2.5">
+            <div className="flex justify-between gap-4 py-2.5">
+              <span className="text-[var(--text-secondary)]">TIDAL OAuth</span>
+              <span className="text-[var(--text-secondary)] font-medium text-right">
+                {(() => {
+                  const tidal = getTidalIntegrationStatus();
+                  if (!tidal.enabled) return 'Dinonaktifkan (wilayah Indonesia belum didukung)';
+                  return tidal.configured
+                    ? 'Aktif (menunggu SDK resmi)'
+                    : 'Opsional (belum dikonfigurasi)';
+                })()}
+              </span>
+            </div>
+            <div className="flex justify-between gap-4 py-2.5">
+              <span className="text-[var(--text-secondary)]">Provider pemutaran modular</span>
+              <span className="text-[var(--text-main)] font-medium text-right">
+                {getDefaultProviderSummary()
+                  .filter((p) => p.enabled)
+                  .map((p) => (p.name === 'direct-local' ? 'Local Audio (FLAC 16/24-bit)' : `${p.name} (Opsional)`))
+                  .join(' · ')}
+              </span>
+            </div>
+            <div className="flex justify-between gap-4 py-2.5">
+              <span className="text-[var(--text-secondary)]">Decoder FLAC browser</span>
+              <span className="text-[var(--text-main)] font-medium">
+                {detectBrowserAudioCapabilities().flac ? 'Didukung (audio/flac)' : 'Tidak didukung browser ini'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-4 py-2.5">
               <span className="text-[var(--text-secondary)]">Lyrics provider</span>
               <span className="text-[var(--text-main)] font-mono-num">{status.lyricsApiUrl}</span>
             </div>
-            <div className="flex justify-between py-2.5">
-              <span className="text-[var(--text-secondary)]">Allowlisted audio proxy hosts</span>
+            <div className="flex justify-between gap-4 py-2.5">
+              <span className="text-[var(--text-secondary)]">Allowlisted audio hosts</span>
               <span className="text-[var(--text-main)] font-mono-num">{status.allowedAudioHostsCount}</span>
             </div>
           </div>
         )}
 
         <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-1">
-          To enable server-side streaming for catalog tracks, set <span className="font-mono-num">PLAYBACK_PROVIDER_URL</span> (and optionally <span className="font-mono-num">PLAYBACK_PROVIDER_API_KEY</span> if your authorized provider requires authentication) on the server environment. Credentials are never exposed to the browser. You can also play local audio files or authorized direct stream URLs anytime via Load Audio File.
+          <span className="font-mono-num">PLAYBACK_PROVIDER_URL</span>, <span className="font-mono-num">PLAYBACK_PROVIDER_API_KEY</span>, <span className="font-mono-num">ALLOWED_AUDIO_HOSTS</span>, <span className="font-mono-num">LYRICS_API_URL</span>, serta <span className="font-mono-num">VITE_TIDAL_ENABLED=false</span> bersifat opsional. File audio lokal (MP3, WAV, FLAC 16/24-bit jika didukung browser) dapat diputar kapan saja, dan label Hi-Res hanya ditampilkan jika metadata header file terverifikasi.
         </p>
       </section>
     </div>

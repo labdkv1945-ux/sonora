@@ -5,7 +5,9 @@ import test from 'node:test';
 import { createApp } from './app.ts';
 import { loadEnvironment } from './config/environment.ts';
 import { AuthorizedPlaybackProvider } from './providers/authorized-provider.ts';
-import { validateSafeHttpUrl } from './services/stream-validator.service.ts';
+import { ServerPlaybackProviderRegistry } from './providers/provider-registry.ts';
+import { getTidalIntegrationStatus } from './providers/tidal-sdk-reference.ts';
+import { isAllowedAudioHost, validateSafeHttpUrl } from './services/stream-validator.service.ts';
 
 async function withServer(
   app: ReturnType<typeof createApp>,
@@ -378,3 +380,100 @@ test('10. Rate limiting returns 429 RATE_LIMITED once threshold is exceeded', as
     assert.equal(body.error.code, 'RATE_LIMITED');
   });
 });
+
+test('11. ALLOWED_AUDIO_HOSTS validates resolved stream hosts for external providers', async () => {
+  assert.equal(isAllowedAudioHost('cdn.example.com', ['cdn.example.com']), true);
+  assert.equal(isAllowedAudioHost('eu.audio.example.com', ['*.audio.example.com']), true);
+  assert.equal(isAllowedAudioHost('evil.example.net', ['cdn.example.com']), false);
+  assert.equal(isAllowedAudioHost('any.host.com', []), true);
+
+  const blockedProvider = new AuthorizedPlaybackProvider({
+    providerName: 'authorized',
+    baseUrl: 'https://provider.example.com',
+    allowedAudioHosts: ['cdn.example.com'],
+    timeoutMs: 2000,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          streamUrl: 'https://unlisted.other.org/track.mp3',
+          mimeType: 'audio/mpeg',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+
+  await withServer(createApp({ env: testEnv(), provider: blockedProvider }), async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/playback/resolve/dQw4w9WgXcQ`);
+    assert.equal(res.status, 502);
+    const body = (await res.json()) as { success: boolean; error: { code: string; message: string } };
+    assert.equal(body.error.code, 'UNSAFE_STREAM_URL');
+    assert.match(body.error.message, /ALLOWED_AUDIO_HOSTS/);
+  });
+});
+
+test('12. Optional env defaults cleanly and official TIDAL status stays honest without credentials', () => {
+  const env = loadEnvironment({
+    ALLOWED_AUDIO_HOSTS: 'https://cdn.example.com/audio, *.media.example.org ',
+    LYRICS_API_URL: 'https://lrclib.net/',
+  });
+  assert.deepEqual(env.allowedAudioHosts, ['cdn.example.com', '*.media.example.org']);
+  assert.equal(env.lyricsApiUrl, 'https://lrclib.net');
+  assert.equal(env.playbackProviderUrl, '');
+
+  const tidalUnconfigured = getTidalIntegrationStatus({});
+  assert.equal(tidalUnconfigured.name, 'tidal-official-sdk');
+  assert.equal(tidalUnconfigured.configured, false);
+  assert.deepEqual(tidalUnconfigured.supportedMimeTypes, []);
+});
+
+test('13. TIDAL remains disabled by default even when credentials exist in env', () => {
+  const disabledWithCreds = getTidalIntegrationStatus({
+    TIDAL_CLIENT_ID: 'abc-client-id',
+    TIDAL_CLIENT_SECRET: 'xyz-secret',
+  });
+  assert.equal(disabledWithCreds.configured, false);
+  assert.equal(disabledWithCreds.hasApiKey, false);
+  assert.match(disabledWithCreds.message, /dinonaktifkan/i);
+
+  const explicitlyDisabled = getTidalIntegrationStatus({
+    TIDAL_ENABLED: 'false',
+    TIDAL_CLIENT_ID: 'abc-client-id',
+  });
+  assert.equal(explicitlyDisabled.configured, false);
+
+  const explicitlyEnabled = getTidalIntegrationStatus({
+    TIDAL_ENABLED: 'true',
+    TIDAL_CLIENT_ID: 'abc-client-id',
+  });
+  assert.equal(explicitlyEnabled.configured, true);
+});
+
+test('14. ServerPlaybackProviderRegistry manages modular providers cleanly', () => {
+  const registry = new ServerPlaybackProviderRegistry();
+  const unconfigured = new AuthorizedPlaybackProvider({
+    providerName: 'authorized',
+    baseUrl: '',
+    timeoutMs: 1000,
+  });
+  const configuredLossless = new AuthorizedPlaybackProvider({
+    providerName: 'licensed-lossless',
+    baseUrl: 'https://licensed.example.com',
+    timeoutMs: 1000,
+  });
+
+  assert.equal(registry.resolveActive('authorized'), null);
+
+  registry.register('authorized', unconfigured);
+  assert.equal(registry.resolveActive('authorized')?.getProviderInfo().name, 'authorized');
+  assert.equal(registry.resolveActive('unknown')?.getProviderInfo().name, 'authorized');
+
+  registry.register('licensed-lossless', configuredLossless);
+  assert.deepEqual(registry.listNames(), ['authorized', 'licensed-lossless']);
+  assert.equal(registry.listInfo().length, 2);
+  // Unknown preference falls back to the first configured provider
+  assert.equal(registry.resolveActive('missing')?.getProviderInfo().name, 'licensed-lossless');
+
+  assert.equal(registry.unregister('licensed-lossless'), true);
+  assert.equal(registry.get('licensed-lossless'), null);
+});
+

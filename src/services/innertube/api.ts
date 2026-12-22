@@ -21,12 +21,22 @@ import {
   parseSearchResponse,
 } from './parser';
 
+export const DEFAULT_INNERTUBE_API_URL = 'https://innertube-api-production.up.railway.app/api';
+
 const clientCache = new Map<string, { data: unknown; expiresAt: number }>();
 
-function getExternalInnerTubeBase(): string {
+export function getInnerTubeApiUrl(): string {
   const raw = import.meta.env.VITE_INNERTUBE_API_URL as string | undefined;
-  if (!raw || typeof raw !== 'string') return '';
-  return raw.trim().replace(/\/+$/, '');
+  if (typeof raw === 'string' && raw.trim()) {
+    const clean = raw.trim().replace(/\/+$/, '');
+    if (clean.toLowerCase() === 'local') return '';
+    return clean;
+  }
+  return DEFAULT_INNERTUBE_API_URL;
+}
+
+function getExternalInnerTubeBase(): string {
+  return getInnerTubeApiUrl();
 }
 
 function unwrapInnerTubePayload(body: unknown): Record<string, unknown> {

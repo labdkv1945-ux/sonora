@@ -2,12 +2,13 @@ import { create } from 'zustand';
 import type { LyricsResult, StreamResolution, Track } from '../types/music';
 import { fetchNextTracks, fetchTrackLyrics } from '../services/innertube/api';
 import { audioEngine } from '../services/playback/audioEngine';
+import { inspectLocalAudioFile } from '../services/playback/audioMetadata';
 import { handlePlaybackError } from '../services/playback/playbackApi';
 import {
   BackendResolverProvider,
   DirectSourceProvider,
-  selectProviderForTrack,
 } from '../services/playback/provider';
+import { createDefaultProviderRegistry } from '../services/playback/providerRegistry';
 import { useLibraryStore } from './libraryStore';
 import { useQueueStore } from './queueStore';
 import { useSettingsStore } from './settingsStore';
@@ -15,6 +16,7 @@ import { useUIStore } from './uiStore';
 
 const directProvider = new DirectSourceProvider();
 const backendProvider = new BackendResolverProvider();
+const providerRegistry = createDefaultProviderRegistry(directProvider, backendProvider);
 
 const POSITION_KEY = 'sonora-playback-position-v1';
 
@@ -232,7 +234,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     const settings = useSettingsStore.getState();
-    const provider = selectProviderForTrack(track, directProvider, backendProvider);
+    const provider = providerRegistry.selectForTrack(track);
+    if (!provider) {
+      audioEngine.stop();
+      set({
+        isLoading: false,
+        isPlaying: false,
+        activeProvider: 'none',
+        playbackResolution: {
+          available: false,
+          provider: 'none',
+          reason: 'unavailable',
+          message:
+            'Belum ada sumber pemutaran aktif untuk lagu ini. Anda dapat memutar file audio lokal (termasuk FLAC 16/24-bit) kapan saja.',
+        },
+        playbackError:
+          'Belum ada sumber pemutaran aktif untuk lagu ini. Anda dapat memutar file audio lokal (termasuk FLAC 16/24-bit) kapan saja.',
+      });
+      return;
+    }
     const resolution = await provider.getStream(track, settings.audioQuality);
 
     if (get().currentTrack?.id !== track.id) return;
@@ -345,32 +365,41 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   loadLocalFiles: async (files) => {
     const list = Array.from(files).filter((f) => f.type.startsWith('audio/') || /\.(mp3|wav|flac|ogg|m4a|aac|opus)$/i.test(f.name));
     if (list.length === 0) {
-      useUIStore.getState().toast('Please choose valid audio files (MP3, WAV, FLAC, M4A, OGG).', 'warning');
+      useUIStore.getState().toast('Pilih file audio yang valid (FLAC, WAV, MP3, M4A, OGG, OPUS).', 'warning');
       return;
     }
-    const created: Track[] = list.map((file, idx) => {
-      const cleanName = file.name.replace(/\.[^/.]+$/, '');
-      const parts = cleanName.split(' - ');
-      const artistName = parts.length >= 2 ? parts[0].trim() : 'Local Audio';
-      const title = parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
-      return {
-        id: `local-${Date.now()}-${idx}`,
-        title,
-        artists: [{ name: artistName }],
-        album: { name: 'Local Files' },
-        thumbnail: '/src/assets/images/sonora_vinyl_abstract_1797905027611.jpg',
-        type: 'local',
-        isLocalFile: true,
-        localSourceUrl: URL.createObjectURL(file),
-        addedAt: Date.now(),
-      };
-    });
+    const created: Track[] = await Promise.all(
+      list.map(async (file, idx) => {
+        const cleanName = file.name.replace(/\.[^/.]+$/, '');
+        const parts = cleanName.split(' - ');
+        const artistName = parts.length >= 2 ? parts[0].trim() : 'Local Audio';
+        const title = parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
+        const audioMeta = await inspectLocalAudioFile(file);
+        return {
+          id: `local-${Date.now()}-${idx}`,
+          title,
+          artists: [{ name: artistName }],
+          album: { name: 'Local Files' },
+          thumbnail: '/src/assets/images/sonora_vinyl_abstract_1797905027611.jpg',
+          type: 'local' as const,
+          isLocalFile: true,
+          localSourceUrl: URL.createObjectURL(file),
+          durationSeconds: audioMeta.durationSeconds,
+          audioMeta,
+          addedAt: Date.now(),
+        };
+      }),
+    );
 
     const q = useQueueStore.getState();
     const merged = [...q.items, ...created];
     const startIdx = q.items.length;
     await get().playTrack(created[0], merged, startIdx);
-    useUIStore.getState().toast(`Loaded ${created.length} local audio track${created.length > 1 ? 's' : ''}.`, 'success');
+    const firstMeta = created[0]?.audioMeta;
+    const detail = firstMeta?.verified && firstMeta.bitDepth
+      ? ` (${firstMeta.codec} ${firstMeta.bitDepth}-bit)`
+      : '';
+    useUIStore.getState().toast(`Memuat ${created.length} file audio lokal${detail}.`, 'success');
   },
 
   loadDirectUrlTrack: async ({ title, artist, url, album, customLyrics }) => {

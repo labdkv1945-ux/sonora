@@ -67,6 +67,22 @@ export function isPrivateHostname(hostname: string): boolean {
 export interface UrlValidationOptions {
   /** Only intended for internal unit/integration tests using a loopback test server. Never set from user input or env. */
   allowPrivateHostsForTest?: boolean;
+  /** Optional allowlist of hostnames permitted when using an external playback provider. */
+  allowedAudioHosts?: string[];
+}
+
+export function isAllowedAudioHost(hostname: string, allowedHosts?: string[]): boolean {
+  if (!allowedHosts || allowedHosts.length === 0) return true;
+  const host = hostname.toLowerCase().trim().replace(/\.$/, '');
+  return allowedHosts.some((raw) => {
+    const pattern = raw.toLowerCase().trim().replace(/\.$/, '');
+    if (!pattern) return false;
+    if (pattern.startsWith('*.')) {
+      const suffix = pattern.slice(1); // '.example.com'
+      return host.endsWith(suffix) && host.length > suffix.length;
+    }
+    return host === pattern || host.endsWith(`.${pattern}`);
+  });
 }
 
 export function validateSafeHttpUrl(rawUrl: string, options: UrlValidationOptions = {}): URL | null {
@@ -147,6 +163,14 @@ export function validateStreamCandidate(
       valid: false,
       reason: 'UNSAFE_STREAM_URL',
       message: 'Resolved stream URL is invalid or points to a disallowed host.',
+    };
+  }
+
+  if (!isAllowedAudioHost(safeUrl.hostname, options.allowedAudioHosts)) {
+    return {
+      valid: false,
+      reason: 'UNSAFE_STREAM_URL',
+      message: `Stream host "${safeUrl.hostname}" is not permitted by ALLOWED_AUDIO_HOSTS.`,
     };
   }
 

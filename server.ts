@@ -45,6 +45,7 @@ async function startServer() {
     providerName: environment.playbackProvider,
     baseUrl: environment.playbackProviderUrl,
     apiKey: environment.playbackProviderApiKey,
+    allowedAudioHosts: environment.allowedAudioHosts,
     timeoutMs: environment.providerTimeoutMs,
   });
   const playbackService = new PlaybackService(playbackProvider);

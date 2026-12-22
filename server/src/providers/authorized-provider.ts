@@ -38,6 +38,7 @@ export interface AuthorizedProviderConfig {
   providerName: string;
   baseUrl: string;
   apiKey?: string;
+  allowedAudioHosts?: string[];
   timeoutMs: number;
   fetchImpl?: typeof fetch;
   /** Test-only option allowing loopback HTTP mock servers in automated tests. */
@@ -60,6 +61,7 @@ export class AuthorizedPlaybackProvider implements PlaybackProvider {
     this.fetchImpl = config.fetchImpl ?? fetch;
     this.urlOptions = {
       allowPrivateHostsForTest: Boolean(config.allowPrivateHostsForTest),
+      allowedAudioHosts: config.allowedAudioHosts,
     };
   }
 
@@ -78,8 +80,8 @@ export class AuthorizedPlaybackProvider implements PlaybackProvider {
       hasApiKey: Boolean(this.apiKey),
       supportedMimeTypes: SUPPORTED_AUDIO_MIME_TYPES,
       message: configured
-        ? 'Authorized playback provider is configured.'
-        : 'No authorized playback provider URL is configured. Set PLAYBACK_PROVIDER_URL in the server environment.',
+        ? 'Provider streaming resmi siap digunakan.'
+        : 'Sumber streaming eksternal belum diaktifkan. Pencarian, library, playlist, dan pemutaran file audio lokal (termasuk FLAC) tetap berjalan normal.',
     };
   }
 
@@ -138,7 +140,7 @@ export class AuthorizedPlaybackProvider implements PlaybackProvider {
     if (!this.baseUrl) {
       throw new AppError(
         'PROVIDER_NOT_CONFIGURED',
-        'No authorized playback provider is configured. Set PLAYBACK_PROVIDER_URL in the server environment.',
+        'Sumber streaming untuk lagu katalog ini belum tersedia. Anda dapat memutar file audio lokal (MP3, WAV, FLAC, M4A, OGG) kapan saja.',
         503,
       );
     }
