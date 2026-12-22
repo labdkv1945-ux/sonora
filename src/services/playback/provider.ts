@@ -1,5 +1,9 @@
 import type { AudioQuality, StreamResolution, Track } from '../../types/music';
 import { safeExternalUrl } from '../../utils/format';
+import {
+  refreshStream as refreshStreamApi,
+  resolveTrack as resolveTrackApi,
+} from './playbackApi';
 
 export interface PlaybackInfo {
   trackId: string;
@@ -74,40 +78,36 @@ export class DirectSourceProvider implements PlaybackProvider {
 }
 
 export class BackendResolverProvider implements PlaybackProvider {
-  readonly name = 'backend-resolver';
+  readonly name = 'authorized';
   private infoMap = new Map<string, PlaybackInfo>();
 
   async getStream(track: Track, quality: AudioQuality): Promise<StreamResolution> {
-    try {
-      const res = await fetch('/api/playback/resolve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ videoId: track.id, quality }),
+    const resolution = await resolveTrackApi(track.id, quality);
+    if (resolution.available && resolution.streamUrl) {
+      this.infoMap.set(track.id, {
+        trackId: track.id,
+        providerName: resolution.provider || this.name,
+        streamUrl: resolution.streamUrl,
+        expiresAt: resolution.expiresAt,
+        corsEnabled: Boolean(resolution.corsEnabled),
       });
-      const json = (await res.json()) as StreamResolution;
-      if (json.available && json.streamUrl) {
-        this.infoMap.set(track.id, {
-          trackId: track.id,
-          providerName: json.provider || this.name,
-          streamUrl: json.streamUrl,
-          expiresAt: json.expiresAt,
-          corsEnabled: Boolean(json.corsEnabled),
-        });
-      }
-      return json;
-    } catch {
-      return {
-        available: false,
-        provider: this.name,
-        reason: 'network_error',
-        message: 'Unable to reach the playback resolver endpoint.',
-      };
     }
+    return resolution;
   }
 
   async refreshStream(track: Track, quality: AudioQuality): Promise<StreamResolution> {
     this.infoMap.delete(track.id);
-    return this.getStream(track, quality);
+    const resolution = await refreshStreamApi(track.id, quality);
+    if (resolution.available && resolution.streamUrl) {
+      this.infoMap.set(track.id, {
+        trackId: track.id,
+        providerName: resolution.provider || this.name,
+        streamUrl: resolution.streamUrl,
+        expiresAt: resolution.expiresAt,
+        corsEnabled: Boolean(resolution.corsEnabled),
+      });
+    }
+    return resolution;
   }
 
   getPlaybackInfo(trackId: string): PlaybackInfo | null {

@@ -1,8 +1,9 @@
 import { Router } from 'express';
-import type { AudioQuality, SearchFilter } from '../../src/types/music';
-import { serverConfig } from '../config/env';
-import { createRateLimiter, fetchWithTimeout, isSafeExternalUrl } from '../middleware/security';
-import { getPlaybackResolver } from '../providers/playbackResolver';
+import type { SearchFilter } from '../../src/types/music.ts';
+import { serverConfig } from '../config/env.ts';
+import { createRateLimiter, fetchWithTimeout, isSafeExternalUrl } from '../middleware/security.ts';
+import { environment } from '../src/config/environment.ts';
+import { AuthorizedPlaybackProvider } from '../src/providers/authorized-provider.ts';
 import {
   getAlbum,
   getArtist,
@@ -12,25 +13,31 @@ import {
   getPlaylist,
   getSuggestions,
   searchMusic,
-} from '../services/innertubeClient';
-import { fetchLyrics } from '../services/lyricsService';
+} from '../services/innertubeClient.ts';
+import { fetchLyrics } from '../services/lyricsService.ts';
 
 export const apiRouter = Router();
 
 const VALID_FILTERS = new Set<SearchFilter>(['all', 'songs', 'videos', 'artists', 'albums', 'playlists']);
-const VALID_QUALITIES = new Set<AudioQuality>(['auto', 'high', 'medium', 'low']);
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{6,20}$/;
 const BROWSE_ID_RE = /^[a-zA-Z0-9_-]{4,120}$/;
+
+const statusPlaybackProvider = new AuthorizedPlaybackProvider({
+  providerName: environment.playbackProvider,
+  baseUrl: environment.playbackProviderUrl,
+  apiKey: environment.playbackProviderApiKey,
+  timeoutMs: environment.providerTimeoutMs,
+});
 
 apiRouter.use(createRateLimiter(90, 60_000));
 
 apiRouter.get('/status', (_req, res) => {
-  const resolver = getPlaybackResolver();
+  const providerInfo = statusPlaybackProvider.getProviderInfo();
   res.json({
     innertubeConfigured: true,
     innertubeRegion: serverConfig.innertubeRegion,
     innertubeLanguage: serverConfig.innertubeLanguage,
-    playbackResolverConfigured: resolver.isConfigured(),
+    playbackResolverConfigured: providerInfo.configured,
     lyricsApiUrl: serverConfig.lyricsApiUrl,
     allowedAudioHostsCount: serverConfig.allowedAudioHosts.length,
   });
@@ -172,26 +179,6 @@ apiRouter.get('/lyrics', async (req, res) => {
     durationSeconds: Number.isFinite(durationRaw) ? durationRaw : undefined,
   });
   res.json(result);
-});
-
-apiRouter.post('/playback/resolve', async (req, res) => {
-  const body = req.body as Record<string, unknown>;
-  const videoId = typeof body?.videoId === 'string' ? body.videoId.trim() : '';
-  const qualityRaw = typeof body?.quality === 'string' ? body.quality : 'auto';
-  const quality: AudioQuality = VALID_QUALITIES.has(qualityRaw as AudioQuality) ? (qualityRaw as AudioQuality) : 'auto';
-
-  if (!VIDEO_ID_RE.test(videoId)) {
-    res.status(400).json({
-      available: false,
-      reason: 'invalid_id',
-      message: 'A valid track identifier is required.',
-    });
-    return;
-  }
-
-  const resolver = getPlaybackResolver();
-  const resolution = await resolver.resolve(videoId, quality);
-  res.status(resolution.available ? 200 : 503).json(resolution);
 });
 
 /**

@@ -1,4 +1,4 @@
-import type { ArtistRef, Track } from '../types/music';
+import type { ArtistRef, Track } from '../types/music.ts';
 
 export function formatDuration(seconds?: number): string {
   if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds < 0) {

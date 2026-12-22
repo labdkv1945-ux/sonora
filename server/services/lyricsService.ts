@@ -1,8 +1,8 @@
-import { parseLrc } from '../../src/services/lyrics/lrcParser';
-import type { LyricsResult } from '../../src/types/music';
-import { serverConfig } from '../config/env';
-import { fetchWithTimeout } from '../middleware/security';
-import { MemoryCache } from './cache';
+import { parseLrc } from '../../src/services/lyrics/lrcParser.ts';
+import type { LyricsResult } from '../../src/types/music.ts';
+import { serverConfig } from '../config/env.ts';
+import { fetchWithTimeout } from '../middleware/security.ts';
+import { MemoryCache } from './cache.ts';
 
 const cache = new MemoryCache(160);
 

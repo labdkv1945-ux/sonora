@@ -9,6 +9,7 @@ import {
   Play,
   Repeat,
   Repeat1,
+  RotateCw,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -30,6 +31,7 @@ export function MusicPlayer() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoading = usePlayerStore((s) => s.isLoading);
+  const isBuffering = usePlayerStore((s) => s.isBuffering);
   const currentTime = usePlayerStore((s) => s.currentTime);
   const duration = usePlayerStore((s) => s.duration);
   const buffered = usePlayerStore((s) => s.buffered);
@@ -38,6 +40,7 @@ export function MusicPlayer() {
   const playNext = usePlayerStore((s) => s.playNext);
   const playPrev = usePlayerStore((s) => s.playPrev);
   const seek = usePlayerStore((s) => s.seek);
+  const retryCurrentTrack = usePlayerStore((s) => s.retryCurrentTrack);
   const dismissError = usePlayerStore((s) => s.dismissError);
 
   const shuffle = useQueueStore((s) => s.shuffle);
@@ -75,6 +78,17 @@ export function MusicPlayer() {
             <span className="truncate sm:whitespace-normal">{playbackError}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {currentTrack && (
+              <button
+                type="button"
+                onClick={() => void retryCurrentTrack()}
+                disabled={isLoading}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-main)] font-medium hover:bg-[var(--bg-surface-elevated)] disabled:opacity-50 whitespace-nowrap"
+              >
+                <RotateCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
+                Retry
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSourceLoaderOpen(true)}
@@ -188,7 +202,7 @@ export function MusicPlayer() {
                 aria-label={isPlaying ? 'Pause' : 'Play'}
                 className="w-10 h-10 rounded-full bg-[var(--text-main)] text-[var(--bg-app)] flex items-center justify-center hover:opacity-90 active:scale-95 transition-all"
               >
-                {isLoading ? (
+                {isLoading || isBuffering ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : isPlaying ? (
                   <Pause className="w-4 h-4 fill-current" />

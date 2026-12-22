@@ -1,4 +1,4 @@
-import type { LyricsLine } from '../../types/music';
+import type { LyricsLine } from '../../types/music.ts';
 
 const LRC_TIMESTAMP_RE = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 

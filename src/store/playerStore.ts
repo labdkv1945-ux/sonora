@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { LyricsResult, StreamResolution, Track } from '../types/music';
 import { fetchNextTracks, fetchTrackLyrics } from '../services/innertube/api';
 import { audioEngine } from '../services/playback/audioEngine';
+import { handlePlaybackError } from '../services/playback/playbackApi';
 import {
   BackendResolverProvider,
   DirectSourceProvider,
@@ -67,6 +68,15 @@ interface PlayerState {
 
 let sessionStartTrackedFor: string | null = null;
 let lastRecordedSeconds = 0;
+let streamRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let refreshedTrackIds = new Set<string>();
+
+function clearStreamRefreshTimer() {
+  if (streamRefreshTimer) {
+    clearTimeout(streamRefreshTimer);
+    streamRefreshTimer = null;
+  }
+}
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTrack: null,
@@ -113,7 +123,41 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
 
     const unsubErr = audioEngine.onError((message) => {
-      set({ playbackError: message, isLoading: false, isPlaying: false });
+      const current = get().currentTrack;
+      const resolution = get().playbackResolution;
+      if (
+        current &&
+        !current.localSourceUrl &&
+        resolution?.available &&
+        !refreshedTrackIds.has(current.id)
+      ) {
+        refreshedTrackIds.add(current.id);
+        void backendProvider
+          .refreshStream(current, useSettingsStore.getState().audioQuality)
+          .then(async (fresh) => {
+            if (get().currentTrack?.id !== current.id) return;
+            if (fresh.available && fresh.streamUrl) {
+              const s = useSettingsStore.getState();
+              set({ playbackResolution: fresh, playbackError: null });
+              await audioEngine.loadAndPlay(fresh.streamUrl, {
+                corsEnabled: Boolean(fresh.corsEnabled),
+                startAt: get().currentTime > 1 ? get().currentTime : 0,
+                volume: s.muted ? 0 : s.volume,
+                speed: s.playbackSpeed,
+              });
+              return;
+            }
+            const handled = handlePlaybackError({ code: 'REFRESH_FAILED', message: fresh.message || message });
+            set({ playbackError: handled.message, isLoading: false, isPlaying: false });
+          })
+          .catch((err) => {
+            const handled = handlePlaybackError(err);
+            set({ playbackError: handled.message, isLoading: false, isPlaying: false });
+          });
+        return;
+      }
+      const handled = handlePlaybackError({ code: 'AUDIO_ELEMENT_ERROR', message });
+      set({ playbackError: handled.message, isLoading: false, isPlaying: false });
     });
 
     audioEngine.bindMediaSession({
@@ -125,6 +169,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
 
     return () => {
+      clearStreamRefreshTimer();
       unsubSnap();
       unsubEnd();
       unsubErr();
@@ -160,6 +205,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: track.durationSeconds || 0,
     });
+    clearStreamRefreshTimer();
+    refreshedTrackIds.delete(track.id);
     sessionStartTrackedFor = track.id;
     lastRecordedSeconds = 0;
     audioEngine.updateMediaMetadata(track);
@@ -190,7 +237,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (get().currentTrack?.id !== track.id) return;
 
-    set({ playbackResolution: resolution, activeProvider: provider.name });
+    set({ playbackResolution: resolution, activeProvider: resolution.provider || provider.name });
 
     if (!resolution.available || !resolution.streamUrl) {
       audioEngine.stop();
@@ -200,6 +247,36 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         playbackError: resolution.message || 'Audio stream is unavailable for this track.',
       });
       return;
+    }
+
+    // Schedule proactive stream refresh shortly before expiry when supported
+    if (!track.localSourceUrl && resolution.expiresAt) {
+      const delayMs = resolution.expiresAt - Date.now() - 30_000;
+      if (delayMs > 5_000) {
+        streamRefreshTimer = setTimeout(() => {
+          const active = get().currentTrack;
+          if (!active || active.id !== track.id) return;
+          void backendProvider
+            .refreshStream(active, useSettingsStore.getState().audioQuality)
+            .then(async (fresh) => {
+              if (get().currentTrack?.id !== track.id || !fresh.available || !fresh.streamUrl) return;
+              const currentSettings = useSettingsStore.getState();
+              const resumeTime = get().currentTime;
+              set({ playbackResolution: fresh });
+              if (get().isPlaying) {
+                await audioEngine.loadAndPlay(fresh.streamUrl, {
+                  corsEnabled: Boolean(fresh.corsEnabled),
+                  startAt: resumeTime > 0 ? resumeTime : 0,
+                  volume: currentSettings.muted ? 0 : currentSettings.volume,
+                  speed: currentSettings.playbackSpeed,
+                });
+              }
+            })
+            .catch(() => {
+              // Playback error handler will notify the user if the stream eventually fails
+            });
+        }, delayMs);
+      }
     }
 
     try {
@@ -213,10 +290,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ isLoading: false, playbackError: null });
       void useLibraryStore.getState().recordHistory(track, 0, false);
     } catch (err) {
+      const handled = handlePlaybackError(err);
       set({
         isLoading: false,
         isPlaying: false,
-        playbackError: err instanceof Error ? err.message : 'Unable to start audio playback.',
+        playbackError: handled.message,
       });
     }
   },

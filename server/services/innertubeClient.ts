@@ -7,7 +7,7 @@ import {
   parsePlaylistDetail,
   parseSearchResponse,
   parseSearchSuggestions,
-} from '../../src/services/innertube/parser';
+} from '../../src/services/innertube/parser.ts';
 import type {
   AlbumDetail,
   ArtistDetail,
@@ -17,10 +17,10 @@ import type {
   SearchFilter,
   SearchResponse,
   Track,
-} from '../../src/types/music';
-import { serverConfig } from '../config/env';
-import { fetchWithTimeout } from '../middleware/security';
-import { MemoryCache } from './cache';
+} from '../../src/types/music.ts';
+import { serverConfig } from '../config/env.ts';
+import { fetchWithTimeout } from '../middleware/security.ts';
+import { MemoryCache } from './cache.ts';
 
 const INNERTUBE_BASE = 'https://music.youtube.com/youtubei/v1';
 

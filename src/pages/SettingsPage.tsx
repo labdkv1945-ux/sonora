@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Server, Trash2, Upload } from 'lucide-react';
 import type { ApiStatusResponse, AudioQuality, PlayerLayout, ThemeMode, VisualizerMode } from '../types/music';
 import { clearClientApiCache, fetchApiStatus } from '../services/innertube/api';
+import { getProviderStatus, type PlaybackProviderStatus } from '../services/playback/playbackApi';
 import { useLibraryStore } from '../store/libraryStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { useUIStore } from '../store/uiStore';
@@ -15,6 +16,7 @@ export function SettingsPage() {
   const lib = useLibraryStore();
   const toast = useUIStore((st) => st.toast);
   const [status, setStatus] = useState<ApiStatusResponse | null>(null);
+  const [providerStatus, setProviderStatus] = useState<PlaybackProviderStatus | null>(null);
   const [statusError, setStatusError] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
@@ -22,6 +24,9 @@ export function SettingsPage() {
     fetchApiStatus()
       .then(setStatus)
       .catch(() => setStatusError(true));
+    getProviderStatus()
+      .then(setProviderStatus)
+      .catch(() => setProviderStatus(null));
   }, []);
 
   const exportAll = () => {
@@ -357,10 +362,28 @@ export function SettingsPage() {
             </div>
             <div className="flex justify-between py-2.5">
               <span className="text-[var(--text-secondary)]">Playback resolver</span>
-              <span className={status.playbackResolverConfigured ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
-                {status.playbackResolverConfigured ? 'Configured' : 'Not configured'}
+              <span
+                className={
+                  (providerStatus?.configured ?? status.playbackResolverConfigured)
+                    ? 'text-emerald-400 font-medium'
+                    : 'text-amber-400 font-medium'
+                }
+              >
+                {providerStatus
+                  ? `${providerStatus.name} · ${providerStatus.configured ? 'Configured' : 'Not configured'}`
+                  : status.playbackResolverConfigured
+                    ? 'Configured'
+                    : 'Not configured'}
               </span>
             </div>
+            {providerStatus && (
+              <div className="flex justify-between py-2.5">
+                <span className="text-[var(--text-secondary)]">Stream refresh</span>
+                <span className="text-[var(--text-main)] font-medium">
+                  {providerStatus.supportsRefresh ? 'Supported' : 'Unavailable'}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between py-2.5">
               <span className="text-[var(--text-secondary)]">Lyrics provider</span>
               <span className="text-[var(--text-main)] font-mono-num">{status.lyricsApiUrl}</span>
@@ -373,7 +396,7 @@ export function SettingsPage() {
         )}
 
         <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-1">
-          To enable server-side streaming for catalog tracks, set <span className="font-mono-num">PLAYBACK_RESOLVER_URL</span> (and optionally <span className="font-mono-num">PLAYBACK_RESOLVER_TOKEN</span> and <span className="font-mono-num">ALLOWED_AUDIO_HOSTS</span>) on the server environment. Credentials are never exposed to the browser. You can also play local audio files or authorized direct stream URLs anytime via Load Audio File.
+          To enable server-side streaming for catalog tracks, set <span className="font-mono-num">PLAYBACK_PROVIDER_URL</span> (and optionally <span className="font-mono-num">PLAYBACK_PROVIDER_API_KEY</span> if your authorized provider requires authentication) on the server environment. Credentials are never exposed to the browser. You can also play local audio files or authorized direct stream URLs anytime via Load Audio File.
         </p>
       </section>
     </div>

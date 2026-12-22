@@ -1,6 +1,6 @@
-import type { AudioQuality, StreamResolution } from '../../src/types/music';
-import { serverConfig } from '../config/env';
-import { fetchWithTimeout, isSafeExternalUrl } from '../middleware/security';
+import type { AudioQuality, StreamResolution } from '../../src/types/music.ts';
+import { serverConfig } from '../config/env.ts';
+import { fetchWithTimeout, isSafeExternalUrl } from '../middleware/security.ts';
 
 export interface ServerPlaybackResolver {
   readonly name: string;

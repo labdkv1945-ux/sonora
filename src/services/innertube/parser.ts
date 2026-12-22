@@ -11,8 +11,8 @@ import type {
   PlaylistSummary,
   SearchFilter,
   Track,
-} from '../../types/music';
-import { parseDurationText } from '../../utils/format';
+} from '../../types/music.ts';
+import { parseDurationText } from '../../utils/format.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRecord = Record<string, any>;
